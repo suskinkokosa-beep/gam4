@@ -1,7 +1,9 @@
-import { useRef, useState, useEffect } from "react";
-import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { PointerLockControls, Sky, Stars, useTexture } from "@react-three/drei";
-import { Vector3, RepeatWrapping, Raycaster, Vector2, DoubleSide } from "three";
+import { useRef, useState, useEffect, useMemo } from "react";
+import { Canvas, useFrame, useThree, extend } from "@react-three/fiber";
+import { PointerLockControls, Sky, Stars, useTexture, Environment, Cloud, Float, Sparkles } from "@react-three/drei";
+import { Vector3, RepeatWrapping, Raycaster, Vector2, DoubleSide, Color, FogExp2, ACESFilmicToneMapping, PCFSoftShadowMap, CylinderGeometry, SphereGeometry, ConeGeometry, IcosahedronGeometry } from "three";
+import { EffectComposer, Bloom, Vignette, SSAO, ToneMapping } from "@react-three/postprocessing";
+import { BlendFunction, ToneMappingMode } from "postprocessing";
 import { useStore } from "@/lib/store";
 import { translations } from "@/lib/translations";
 import { Button } from "@/components/ui/button";
@@ -9,7 +11,6 @@ import { useLocation } from "wouter";
 import { Loader2, Pickaxe, Axe, Backpack, Box, Hammer, Construction, Flame } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-// Assets
 import grassTextureUrl from "@assets/generated_images/seamless_grass_texture_for_3d_terrain.png";
 import woodTextureUrl from "@assets/generated_images/seamless_wood_texture_for_building.png";
 import stoneTextureUrl from "@assets/generated_images/seamless_stone_texture_for_rocks.png";
@@ -18,6 +19,221 @@ import stoneTextureUrl from "@assets/generated_images/seamless_stone_texture_for
 const SPEED = 5;
 const ATTACK_RANGE = 2.5;
 const ATTACK_COOLDOWN = 500; // ms
+
+function PostProcessingEffects() {
+  return (
+    <EffectComposer multisampling={0} enableNormalPass>
+      <SSAO 
+        blendFunction={BlendFunction.MULTIPLY}
+        samples={16}
+        radius={5}
+        intensity={30}
+      />
+      <Bloom 
+        intensity={0.3}
+        luminanceThreshold={0.8}
+        luminanceSmoothing={0.9}
+        mipmapBlur
+      />
+      <Vignette 
+        offset={0.3}
+        darkness={0.6}
+        blendFunction={BlendFunction.NORMAL}
+      />
+      <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
+    </EffectComposer>
+  );
+}
+
+function SceneLighting({ sunPosition }: { sunPosition: [number, number, number] }) {
+  const lightRef = useRef<any>(null);
+  
+  useFrame(() => {
+    if (lightRef.current) {
+      lightRef.current.position.set(sunPosition[0], sunPosition[1], sunPosition[2]);
+      lightRef.current.target.position.set(0, 0, 0);
+    }
+  });
+  
+  const sunHeight = sunPosition[1];
+  const isNight = sunHeight < 0;
+  const ambientIntensity = isNight ? 0.05 : Math.max(0.15, sunHeight / 100);
+  const directionalIntensity = isNight ? 0 : Math.max(0.5, sunHeight / 30);
+  
+  return (
+    <>
+      <ambientLight intensity={ambientIntensity} color={isNight ? "#1a1a3a" : "#ffe4c4"} />
+      <directionalLight
+        ref={lightRef}
+        position={sunPosition}
+        intensity={directionalIntensity}
+        color={sunHeight > 30 ? "#fff5e6" : "#ff9966"}
+        castShadow
+        shadow-mapSize={[2048, 2048]}
+        shadow-camera-far={200}
+        shadow-camera-left={-50}
+        shadow-camera-right={50}
+        shadow-camera-top={50}
+        shadow-camera-bottom={-50}
+        shadow-bias={-0.0001}
+      />
+      <hemisphereLight 
+        intensity={isNight ? 0.1 : 0.4} 
+        color="#87CEEB" 
+        groundColor="#3d2817" 
+      />
+      {isNight && (
+        <pointLight position={[0, 50, 0]} intensity={0.2} color="#6677aa" />
+      )}
+    </>
+  );
+}
+
+function RealisticTree({ position, onClick }: { position: [number, number, number], onClick: () => void }) {
+  const woodTexture = useTexture(woodTextureUrl);
+  const [hovered, setHover] = useState(false);
+  const { placementMode } = useStore();
+  const groupRef = useRef<any>(null);
+  
+  woodTexture.wrapS = woodTexture.wrapT = RepeatWrapping;
+  woodTexture.repeat.set(1, 2);
+  
+  const trunkGeometry = useMemo(() => new CylinderGeometry(0.2, 0.35, 3, 8), []);
+  const foliageGeometry1 = useMemo(() => new ConeGeometry(1.5, 2.5, 8), []);
+  const foliageGeometry2 = useMemo(() => new ConeGeometry(1.2, 2, 8), []);
+  const foliageGeometry3 = useMemo(() => new ConeGeometry(0.8, 1.5, 8), []);
+  
+  if (placementMode) return null;
+  
+  return (
+    <group 
+      ref={groupRef}
+      position={position}
+      onClick={(e) => { e.stopPropagation(); onClick(); }}
+      onPointerOver={() => setHover(true)}
+      onPointerOut={() => setHover(false)}
+    >
+      <mesh geometry={trunkGeometry} position={[0, 1.5, 0]} castShadow receiveShadow>
+        <meshStandardMaterial 
+          map={woodTexture} 
+          color={hovered ? "#ffcc88" : "#8B4513"}
+          roughness={0.9}
+          metalness={0}
+        />
+      </mesh>
+      <mesh geometry={foliageGeometry1} position={[0, 3.5, 0]} castShadow>
+        <meshStandardMaterial 
+          color={hovered ? "#88cc44" : "#2d5a27"}
+          roughness={0.8}
+          metalness={0}
+        />
+      </mesh>
+      <mesh geometry={foliageGeometry2} position={[0, 5, 0]} castShadow>
+        <meshStandardMaterial 
+          color={hovered ? "#99dd55" : "#3a6b33"}
+          roughness={0.8}
+          metalness={0}
+        />
+      </mesh>
+      <mesh geometry={foliageGeometry3} position={[0, 6.2, 0]} castShadow>
+        <meshStandardMaterial 
+          color={hovered ? "#aaddaa" : "#4a7b43"}
+          roughness={0.8}
+          metalness={0}
+        />
+      </mesh>
+    </group>
+  );
+}
+
+function RealisticRock({ position, type, onClick }: { position: [number, number, number], type: 'rock' | 'iron', onClick: () => void }) {
+  const stoneTexture = useTexture(stoneTextureUrl);
+  const [hovered, setHover] = useState(false);
+  const { placementMode } = useStore();
+  
+  stoneTexture.wrapS = stoneTexture.wrapT = RepeatWrapping;
+  
+  const mainRockGeometry = useMemo(() => new IcosahedronGeometry(0.7, 1), []);
+  const smallRockGeometry = useMemo(() => new IcosahedronGeometry(0.3, 0), []);
+  
+  if (placementMode) return null;
+  
+  const baseColor = type === 'iron' ? "#8B7355" : "#666666";
+  const hoverColor = type === 'iron' ? "#B8956A" : "#888888";
+  const metalColor = type === 'iron' ? "#CD853F" : undefined;
+  
+  return (
+    <group 
+      position={position}
+      onClick={(e) => { e.stopPropagation(); onClick(); }}
+      onPointerOver={() => setHover(true)}
+      onPointerOut={() => setHover(false)}
+    >
+      <mesh geometry={mainRockGeometry} position={[0, 0.5, 0]} castShadow receiveShadow>
+        <meshStandardMaterial 
+          map={stoneTexture}
+          color={hovered ? hoverColor : baseColor}
+          roughness={0.95}
+          metalness={type === 'iron' ? 0.3 : 0}
+        />
+      </mesh>
+      <mesh geometry={smallRockGeometry} position={[0.5, 0.2, 0.3]} castShadow>
+        <meshStandardMaterial 
+          map={stoneTexture}
+          color={hovered ? hoverColor : baseColor}
+          roughness={0.95}
+          metalness={type === 'iron' ? 0.3 : 0}
+        />
+      </mesh>
+      <mesh geometry={smallRockGeometry} position={[-0.3, 0.15, -0.4]} castShadow>
+        <meshStandardMaterial 
+          map={stoneTexture}
+          color={hovered ? hoverColor : baseColor}
+          roughness={0.95}
+          metalness={type === 'iron' ? 0.3 : 0}
+        />
+      </mesh>
+      {type === 'iron' && (
+        <>
+          <mesh position={[0.2, 0.7, 0.1]} castShadow>
+            <icosahedronGeometry args={[0.15, 0]} />
+            <meshStandardMaterial 
+              color={metalColor}
+              roughness={0.4}
+              metalness={0.8}
+              emissive="#442200"
+              emissiveIntensity={hovered ? 0.3 : 0.1}
+            />
+          </mesh>
+          <mesh position={[-0.15, 0.6, -0.1]} castShadow>
+            <icosahedronGeometry args={[0.12, 0]} />
+            <meshStandardMaterial 
+              color={metalColor}
+              roughness={0.4}
+              metalness={0.8}
+              emissive="#442200"
+              emissiveIntensity={hovered ? 0.3 : 0.1}
+            />
+          </mesh>
+        </>
+      )}
+    </group>
+  );
+}
+
+function AtmosphericFog() {
+  const { scene } = useThree();
+  
+  useEffect(() => {
+    scene.fog = new FogExp2('#b8c4d8', 0.015);
+    scene.background = new Color('#87CEEB');
+    return () => {
+      scene.fog = null;
+    };
+  }, [scene]);
+  
+  return null;
+}
 
 function Player({ isAttacking, onAttackHit }: { isAttacking: boolean, onAttackHit: () => void }) {
   const { camera } = useThree();
@@ -139,8 +355,8 @@ function Wolf({ position, onHit }: { position: [number, number, number], onHit?:
   const [dead, setDead] = useState(false);
   const [health, setHealth] = useState(50);
   const lastAttack = useRef(0);
+  const [isAggro, setIsAggro] = useState(false);
 
-  // Expose damage method
   useEffect(() => {
     if(ref.current) {
         ref.current.userData = { 
@@ -151,7 +367,6 @@ function Wolf({ position, onHit }: { position: [number, number, number], onHit?:
                     if(newHealth <= 0) setDead(true);
                     return newHealth;
                 });
-                // Hit effect
                 ref.current.scale.setScalar(0.8);
                 setTimeout(() => ref.current?.scale.setScalar(1), 100);
             }
@@ -166,20 +381,19 @@ function Wolf({ position, onHit }: { position: [number, number, number], onHit?:
     const wolfPos = ref.current.position;
     const dist = playerPos.distanceTo(wolfPos);
 
+    setIsAggro(dist < 15);
+
     if (dist < 15 && dist > 1.5) {
-      // Chase
       const dir = playerPos.clone().sub(wolfPos).normalize();
       wolfPos.add(dir.multiplyScalar(0.04));
       ref.current.lookAt(playerPos.x, wolfPos.y, playerPos.z);
     }
 
     if (dist < 2) {
-      // Attack
       const now = state.clock.getElapsedTime();
       if (now - lastAttack.current > 1.5) {
         updateStats({ health: -15 });
         lastAttack.current = now;
-        // Attack animation (lunge)
         ref.current.translateZ(0.5);
         setTimeout(() => ref.current?.translateZ(-0.5), 200);
       }
@@ -191,23 +405,386 @@ function Wolf({ position, onHit }: { position: [number, number, number], onHit?:
   return (
     <group ref={ref} position={position}>
       {/* Health Bar */}
-      <mesh position={[0, 1.2, 0]}>
+      <mesh position={[0, 1.5, 0]} rotation={[0, 0, 0]}>
          <planeGeometry args={[1, 0.1]} />
-         <meshBasicMaterial color="red" />
+         <meshBasicMaterial color="#330000" transparent opacity={0.8} />
       </mesh>
-      <mesh position={[0, 1.2, 0.01]} scale={[health/50, 1, 1]}>
+      <mesh position={[-0.5 + (health/100), 1.5, 0.01]} scale={[health/50, 1, 1]}>
          <planeGeometry args={[1, 0.1]} />
-         <meshBasicMaterial color="green" />
+         <meshBasicMaterial color="#cc0000" />
       </mesh>
 
-      <mesh position={[0, 0.5, 0]}>
-        <boxGeometry args={[0.6, 0.6, 1]} />
-        <meshStandardMaterial color="#4a4a4a" />
+      {/* Wolf Body - More detailed */}
+      <group>
+        {/* Main body */}
+        <mesh position={[0, 0.45, 0]} castShadow>
+          <capsuleGeometry args={[0.25, 0.8, 4, 8]} />
+          <meshStandardMaterial 
+            color={isAggro ? "#3d3d3d" : "#4a4a4a"} 
+            roughness={0.9}
+            metalness={0}
+          />
+        </mesh>
+        {/* Head */}
+        <mesh position={[0, 0.6, 0.55]} castShadow>
+          <sphereGeometry args={[0.22, 8, 8]} />
+          <meshStandardMaterial color="#3a3a3a" roughness={0.85} />
+        </mesh>
+        {/* Snout */}
+        <mesh position={[0, 0.55, 0.75]} rotation={[Math.PI/6, 0, 0]} castShadow>
+          <coneGeometry args={[0.1, 0.25, 6]} />
+          <meshStandardMaterial color="#2a2a2a" roughness={0.9} />
+        </mesh>
+        {/* Ears */}
+        <mesh position={[0.12, 0.78, 0.45]} rotation={[0.3, 0.2, 0.3]} castShadow>
+          <coneGeometry args={[0.06, 0.15, 4]} />
+          <meshStandardMaterial color="#3a3a3a" roughness={0.85} />
+        </mesh>
+        <mesh position={[-0.12, 0.78, 0.45]} rotation={[0.3, -0.2, -0.3]} castShadow>
+          <coneGeometry args={[0.06, 0.15, 4]} />
+          <meshStandardMaterial color="#3a3a3a" roughness={0.85} />
+        </mesh>
+        {/* Eyes - glowing red when aggro */}
+        <mesh position={[0.08, 0.65, 0.7]}>
+          <sphereGeometry args={[0.03, 6, 6]} />
+          <meshStandardMaterial 
+            color={isAggro ? "#ff0000" : "#ffcc00"} 
+            emissive={isAggro ? "#ff0000" : "#aa6600"}
+            emissiveIntensity={isAggro ? 2 : 0.5}
+          />
+        </mesh>
+        <mesh position={[-0.08, 0.65, 0.7]}>
+          <sphereGeometry args={[0.03, 6, 6]} />
+          <meshStandardMaterial 
+            color={isAggro ? "#ff0000" : "#ffcc00"} 
+            emissive={isAggro ? "#ff0000" : "#aa6600"}
+            emissiveIntensity={isAggro ? 2 : 0.5}
+          />
+        </mesh>
+        {/* Legs */}
+        <mesh position={[0.15, 0.15, 0.25]} castShadow>
+          <cylinderGeometry args={[0.05, 0.04, 0.35, 6]} />
+          <meshStandardMaterial color="#2a2a2a" roughness={0.9} />
+        </mesh>
+        <mesh position={[-0.15, 0.15, 0.25]} castShadow>
+          <cylinderGeometry args={[0.05, 0.04, 0.35, 6]} />
+          <meshStandardMaterial color="#2a2a2a" roughness={0.9} />
+        </mesh>
+        <mesh position={[0.15, 0.15, -0.25]} castShadow>
+          <cylinderGeometry args={[0.05, 0.04, 0.35, 6]} />
+          <meshStandardMaterial color="#2a2a2a" roughness={0.9} />
+        </mesh>
+        <mesh position={[-0.15, 0.15, -0.25]} castShadow>
+          <cylinderGeometry args={[0.05, 0.04, 0.35, 6]} />
+          <meshStandardMaterial color="#2a2a2a" roughness={0.9} />
+        </mesh>
+        {/* Tail */}
+        <mesh position={[0, 0.5, -0.55]} rotation={[0.8, 0, 0]} castShadow>
+          <cylinderGeometry args={[0.04, 0.02, 0.4, 6]} />
+          <meshStandardMaterial color="#3a3a3a" roughness={0.9} />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
+function Bear({ position }: { position: [number, number, number] }) {
+  const ref = useRef<any>(null);
+  const { camera } = useThree();
+  const { updateStats, addItem } = useStore();
+  const [dead, setDead] = useState(false);
+  const [health, setHealth] = useState(150);
+  const lastAttack = useRef(0);
+  const [isAggro, setIsAggro] = useState(false);
+
+  useEffect(() => {
+    if(ref.current) {
+      ref.current.userData = { 
+        type: 'enemy',
+        takeDamage: (amount: number) => {
+          setHealth(prev => {
+            const newHealth = prev - amount;
+            if(newHealth <= 0) {
+              setDead(true);
+              addItem("Meat", "consumable", 5);
+              addItem("Hide", "resource", 3);
+              addItem("Bone", "resource", 2);
+            }
+            return newHealth;
+          });
+          ref.current.scale.setScalar(0.9);
+          setTimeout(() => ref.current?.scale.setScalar(1), 100);
+        }
+      };
+    }
+  }, []);
+
+  useFrame((state) => {
+    if (!ref.current || dead) return;
+    const playerPos = camera.position;
+    const bearPos = ref.current.position;
+    const dist = playerPos.distanceTo(bearPos);
+    setIsAggro(dist < 12);
+
+    if (dist < 12 && dist > 2) {
+      const dir = playerPos.clone().sub(bearPos).normalize();
+      bearPos.add(dir.multiplyScalar(0.03));
+      ref.current.lookAt(playerPos.x, bearPos.y, playerPos.z);
+    }
+
+    if (dist < 2.5) {
+      const now = state.clock.getElapsedTime();
+      if (now - lastAttack.current > 2) {
+        updateStats({ health: -25 });
+        lastAttack.current = now;
+      }
+    }
+  });
+
+  if (dead) return null;
+
+  return (
+    <group ref={ref} position={position}>
+      <mesh position={[0, 2, 0]}>
+        <planeGeometry args={[1.2, 0.12]} />
+        <meshBasicMaterial color="#330000" transparent opacity={0.8} />
       </mesh>
-      <mesh position={[0, 0.8, 0.4]}>
-        <boxGeometry args={[0.3, 0.3, 0.4]} />
-        <meshStandardMaterial color="#4a4a4a" />
+      <mesh position={[-0.6 + (health/250), 2, 0.01]} scale={[health/150, 1, 1]}>
+        <planeGeometry args={[1.2, 0.12]} />
+        <meshBasicMaterial color="#cc0000" />
       </mesh>
+
+      <group>
+        <mesh position={[0, 0.7, 0]} castShadow>
+          <capsuleGeometry args={[0.5, 1.2, 4, 8]} />
+          <meshStandardMaterial color={isAggro ? "#4a3a2a" : "#5a4a3a"} roughness={0.95} />
+        </mesh>
+        <mesh position={[0, 0.9, 0.8]} castShadow>
+          <sphereGeometry args={[0.4, 8, 8]} />
+          <meshStandardMaterial color="#4a3a2a" roughness={0.9} />
+        </mesh>
+        <mesh position={[0.15, 1.1, 0.7]} castShadow>
+          <sphereGeometry args={[0.12, 6, 6]} />
+          <meshStandardMaterial color="#3a2a1a" roughness={0.9} />
+        </mesh>
+        <mesh position={[-0.15, 1.1, 0.7]} castShadow>
+          <sphereGeometry args={[0.12, 6, 6]} />
+          <meshStandardMaterial color="#3a2a1a" roughness={0.9} />
+        </mesh>
+        <mesh position={[0.25, 0.2, 0.4]} castShadow>
+          <cylinderGeometry args={[0.08, 0.06, 0.5, 6]} />
+          <meshStandardMaterial color="#3a2a1a" roughness={0.9} />
+        </mesh>
+        <mesh position={[-0.25, 0.2, 0.4]} castShadow>
+          <cylinderGeometry args={[0.08, 0.06, 0.5, 6]} />
+          <meshStandardMaterial color="#3a2a1a" roughness={0.9} />
+        </mesh>
+        <mesh position={[0.25, 0.2, -0.4]} castShadow>
+          <cylinderGeometry args={[0.08, 0.06, 0.5, 6]} />
+          <meshStandardMaterial color="#3a2a1a" roughness={0.9} />
+        </mesh>
+        <mesh position={[-0.25, 0.2, -0.4]} castShadow>
+          <cylinderGeometry args={[0.08, 0.06, 0.5, 6]} />
+          <meshStandardMaterial color="#3a2a1a" roughness={0.9} />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
+function Boar({ position }: { position: [number, number, number] }) {
+  const ref = useRef<any>(null);
+  const { camera } = useThree();
+  const { updateStats, addItem } = useStore();
+  const [dead, setDead] = useState(false);
+  const [health, setHealth] = useState(60);
+  const lastAttack = useRef(0);
+  const [isAggro, setIsAggro] = useState(false);
+
+  useEffect(() => {
+    if(ref.current) {
+      ref.current.userData = { 
+        type: 'enemy',
+        takeDamage: (amount: number) => {
+          setHealth(prev => {
+            const newHealth = prev - amount;
+            if(newHealth <= 0) {
+              setDead(true);
+              addItem("Meat", "consumable", 3);
+              addItem("Hide", "resource", 1);
+            }
+            return newHealth;
+          });
+          ref.current.scale.setScalar(0.9);
+          setTimeout(() => ref.current?.scale.setScalar(1), 100);
+        }
+      };
+    }
+  }, []);
+
+  useFrame((state) => {
+    if (!ref.current || dead) return;
+    const playerPos = camera.position;
+    const boarPos = ref.current.position;
+    const dist = playerPos.distanceTo(boarPos);
+    setIsAggro(dist < 8);
+
+    if (dist < 8 && dist > 1.5) {
+      const dir = playerPos.clone().sub(boarPos).normalize();
+      boarPos.add(dir.multiplyScalar(0.05));
+      ref.current.lookAt(playerPos.x, boarPos.y, playerPos.z);
+    }
+
+    if (dist < 2) {
+      const now = state.clock.getElapsedTime();
+      if (now - lastAttack.current > 1) {
+        updateStats({ health: -10 });
+        lastAttack.current = now;
+      }
+    }
+  });
+
+  if (dead) return null;
+
+  return (
+    <group ref={ref} position={position}>
+      <mesh position={[0, 1, 0]}>
+        <planeGeometry args={[0.8, 0.1]} />
+        <meshBasicMaterial color="#330000" transparent opacity={0.8} />
+      </mesh>
+      <mesh position={[-0.4 + (health/150), 1, 0.01]} scale={[health/60, 1, 1]}>
+        <planeGeometry args={[0.8, 0.1]} />
+        <meshBasicMaterial color="#cc0000" />
+      </mesh>
+
+      <group>
+        <mesh position={[0, 0.35, 0]} castShadow>
+          <capsuleGeometry args={[0.2, 0.5, 4, 8]} />
+          <meshStandardMaterial color={isAggro ? "#5a4a3a" : "#6a5a4a"} roughness={0.9} />
+        </mesh>
+        <mesh position={[0, 0.4, 0.4]} castShadow>
+          <sphereGeometry args={[0.18, 8, 8]} />
+          <meshStandardMaterial color="#5a4a3a" roughness={0.9} />
+        </mesh>
+        <mesh position={[0, 0.35, 0.55]} rotation={[Math.PI/4, 0, 0]} castShadow>
+          <coneGeometry args={[0.08, 0.2, 6]} />
+          <meshStandardMaterial color="#4a3a2a" roughness={0.9} />
+        </mesh>
+        <mesh position={[0.12, 0.1, 0.15]} castShadow>
+          <cylinderGeometry args={[0.04, 0.03, 0.25, 6]} />
+          <meshStandardMaterial color="#4a3a2a" roughness={0.9} />
+        </mesh>
+        <mesh position={[-0.12, 0.1, 0.15]} castShadow>
+          <cylinderGeometry args={[0.04, 0.03, 0.25, 6]} />
+          <meshStandardMaterial color="#4a3a2a" roughness={0.9} />
+        </mesh>
+        <mesh position={[0.12, 0.1, -0.15]} castShadow>
+          <cylinderGeometry args={[0.04, 0.03, 0.25, 6]} />
+          <meshStandardMaterial color="#4a3a2a" roughness={0.9} />
+        </mesh>
+        <mesh position={[-0.12, 0.1, -0.15]} castShadow>
+          <cylinderGeometry args={[0.04, 0.03, 0.25, 6]} />
+          <meshStandardMaterial color="#4a3a2a" roughness={0.9} />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
+function Deer({ position }: { position: [number, number, number] }) {
+  const ref = useRef<any>(null);
+  const { camera } = useThree();
+  const { addItem } = useStore();
+  const [dead, setDead] = useState(false);
+  const [health, setHealth] = useState(40);
+  const [fleeing, setFleeing] = useState(false);
+
+  useEffect(() => {
+    if(ref.current) {
+      ref.current.userData = { 
+        type: 'enemy',
+        takeDamage: (amount: number) => {
+          setHealth(prev => {
+            const newHealth = prev - amount;
+            if(newHealth <= 0) {
+              setDead(true);
+              addItem("Meat", "consumable", 4);
+              addItem("Hide", "resource", 2);
+              addItem("Bone", "resource", 1);
+            }
+            return newHealth;
+          });
+          setFleeing(true);
+        }
+      };
+    }
+  }, []);
+
+  useFrame(() => {
+    if (!ref.current || dead) return;
+    const playerPos = camera.position;
+    const deerPos = ref.current.position;
+    const dist = playerPos.distanceTo(deerPos);
+
+    if (dist < 10 || fleeing) {
+      const dir = deerPos.clone().sub(playerPos).normalize();
+      deerPos.add(dir.multiplyScalar(0.08));
+      ref.current.lookAt(playerPos.x, deerPos.y, playerPos.z);
+      ref.current.rotateY(Math.PI);
+    }
+  });
+
+  if (dead) return null;
+
+  return (
+    <group ref={ref} position={position}>
+      <mesh position={[0, 1.5, 0]}>
+        <planeGeometry args={[0.6, 0.08]} />
+        <meshBasicMaterial color="#002200" transparent opacity={0.8} />
+      </mesh>
+      <mesh position={[-0.3 + (health/133), 1.5, 0.01]} scale={[health/40, 1, 1]}>
+        <planeGeometry args={[0.6, 0.08]} />
+        <meshBasicMaterial color="#00aa00" />
+      </mesh>
+
+      <group>
+        <mesh position={[0, 0.6, 0]} castShadow>
+          <capsuleGeometry args={[0.15, 0.5, 4, 8]} />
+          <meshStandardMaterial color="#8B7355" roughness={0.85} />
+        </mesh>
+        <mesh position={[0, 0.9, 0.3]} castShadow>
+          <sphereGeometry args={[0.12, 8, 8]} />
+          <meshStandardMaterial color="#7a6345" roughness={0.85} />
+        </mesh>
+        <mesh position={[0.06, 1.05, 0.25]} rotation={[-0.3, 0.2, 0]} castShadow>
+          <coneGeometry args={[0.03, 0.15, 4]} />
+          <meshStandardMaterial color="#5a4335" roughness={0.9} />
+        </mesh>
+        <mesh position={[-0.06, 1.05, 0.25]} rotation={[-0.3, -0.2, 0]} castShadow>
+          <coneGeometry args={[0.03, 0.15, 4]} />
+          <meshStandardMaterial color="#5a4335" roughness={0.9} />
+        </mesh>
+        <mesh position={[0.08, 0.15, 0.15]} castShadow>
+          <cylinderGeometry args={[0.025, 0.02, 0.35, 6]} />
+          <meshStandardMaterial color="#6a5345" roughness={0.9} />
+        </mesh>
+        <mesh position={[-0.08, 0.15, 0.15]} castShadow>
+          <cylinderGeometry args={[0.025, 0.02, 0.35, 6]} />
+          <meshStandardMaterial color="#6a5345" roughness={0.9} />
+        </mesh>
+        <mesh position={[0.08, 0.15, -0.15]} castShadow>
+          <cylinderGeometry args={[0.025, 0.02, 0.35, 6]} />
+          <meshStandardMaterial color="#6a5345" roughness={0.9} />
+        </mesh>
+        <mesh position={[-0.08, 0.15, -0.15]} castShadow>
+          <cylinderGeometry args={[0.025, 0.02, 0.35, 6]} />
+          <meshStandardMaterial color="#6a5345" roughness={0.9} />
+        </mesh>
+        <mesh position={[0, 0.6, -0.35]} rotation={[0.5, 0, 0]} castShadow>
+          <cylinderGeometry args={[0.02, 0.01, 0.15, 4]} />
+          <meshStandardMaterial color="#ffffff" roughness={0.8} />
+        </mesh>
+      </group>
     </group>
   );
 }
@@ -215,7 +792,9 @@ function Wolf({ position, onHit }: { position: [number, number, number], onHit?:
 function Ground({ onPlace }: { onPlace: (pos: Vector3) => void }) {
   const texture = useTexture(grassTextureUrl);
   texture.wrapS = texture.wrapT = RepeatWrapping;
-  texture.repeat.set(100, 100);
+  texture.repeat.set(200, 200);
+  texture.anisotropy = 16;
+  
   const { placementMode } = useStore();
   const [hoverPos, setHoverPos] = useState<Vector3 | null>(null);
 
@@ -223,7 +802,7 @@ function Ground({ onPlace }: { onPlace: (pos: Vector3) => void }) {
     <>
       <mesh 
         rotation={[-Math.PI / 2, 0, 0]} 
-        position={[0, -2, 0]} 
+        position={[0, -0.5, 0]} 
         receiveShadow
         onPointerMove={(e) => {
           if (placementMode) {
@@ -238,16 +817,38 @@ function Ground({ onPlace }: { onPlace: (pos: Vector3) => void }) {
            }
         }}
       >
-        <planeGeometry args={[1000, 1000]} />
-        <meshStandardMaterial map={texture} />
+        <planeGeometry args={[500, 500, 128, 128]} />
+        <meshStandardMaterial 
+          map={texture} 
+          color="#5a7a3a"
+          roughness={0.95}
+          metalness={0}
+        />
       </mesh>
       
-      {/* Placement Ghost */}
+      {/* Placement Ghost with glow effect */}
       {placementMode && hoverPos && (
-        <mesh position={[Math.round(hoverPos.x), 0, Math.round(hoverPos.z)]}>
-           <boxGeometry args={[2, 2, 2]} />
-           <meshStandardMaterial color={placementMode.includes("Wood") ? "brown" : "gray"} transparent opacity={0.5} />
-        </mesh>
+        <group position={[Math.round(hoverPos.x), 0.5, Math.round(hoverPos.z)]}>
+          <mesh>
+            <boxGeometry args={[2, 2, 2]} />
+            <meshStandardMaterial 
+              color={placementMode.includes("Wood") ? "#8B4513" : "#666666"} 
+              transparent 
+              opacity={0.6}
+              emissive={placementMode.includes("Wood") ? "#442200" : "#333333"}
+              emissiveIntensity={0.5}
+            />
+          </mesh>
+          <mesh scale={1.05}>
+            <boxGeometry args={[2, 2, 2]} />
+            <meshBasicMaterial 
+              color="#00ff00" 
+              transparent 
+              opacity={0.2}
+              wireframe
+            />
+          </mesh>
+        </group>
       )}
     </>
   );
@@ -278,8 +879,6 @@ function ResourceNode({ position, type, onClick }: { position: [number, number, 
     </mesh>
   );
 }
-
-import { Flame } from "lucide-react";
 
 function PlacedStructure({ position, type, id }: { position: [number, number, number], type: string, id: string }) {
   const texture = useTexture(type.includes("Wood") ? woodTextureUrl : stoneTextureUrl);
@@ -316,7 +915,7 @@ function PlacedStructure({ position, type, id }: { position: [number, number, nu
 }
 
 function GameUI({ inventoryOpen, setInventoryOpen }: { inventoryOpen: boolean, setInventoryOpen: (v: boolean) => void }) {
-  const { language, user, inventory, recipes, craftItem, placementMode, setPlacementMode, consumeItem, stats, selectedSlot, setSelectedSlot, openContainerId, setOpenContainerId, containers, updateContainer, addItem, removeItem } = useStore();
+  const { language, user, inventory, recipes, craftItem, placementMode, setPlacementMode, consumeItem, survivalStats, selectedSlot, setSelectedSlot, openContainerId, setOpenContainerId, containers, updateContainer, addItem, removeItem, getInventoryWeight, getMaxCarryWeight, isOverencumbered } = useStore();
   const t = translations[language].rpg.ui;
   const [activeTab, setActiveTab] = useState<'inventory' | 'crafting'>('inventory');
 
@@ -365,7 +964,7 @@ function GameUI({ inventoryOpen, setInventoryOpen }: { inventoryOpen: boolean, s
              const ingotIdx = newItems.findIndex(i => i.id === existingIngot.id);
              newItems[ingotIdx] = { ...newItems[ingotIdx], count: newItems[ingotIdx].count + 1 };
          } else {
-             newItems.push({ id: Math.random().toString(), name: "Iron Ingot", count: 1, type: 'resource' });
+             newItems.push({ id: Math.random().toString(), name: "Iron Ingot", count: 1, type: 'resource', weight: 2.5 });
          }
          
          updateContainer(openContainerId, newItems);
@@ -575,42 +1174,82 @@ function GameUI({ inventoryOpen, setInventoryOpen }: { inventoryOpen: boolean, s
       </div>
 
       {/* Bottom Left: Vitals */}
-      <div className="absolute bottom-4 left-4 w-64 space-y-2 p-4 bg-black/40 backdrop-blur-sm border border-white/10 rounded">
+      <div className="absolute bottom-4 left-4 w-72 space-y-1.5 p-4 bg-black/40 backdrop-blur-sm border border-white/10 rounded">
         <div>
-          <div className="flex justify-between text-xs text-white mb-1">
+          <div className="flex justify-between text-xs text-white mb-0.5">
             <span>{t.health}</span>
-            <span>{Math.round(stats.health)}%</span>
+            <span>{Math.round(survivalStats.health)}/{survivalStats.maxHealth}</span>
           </div>
           <div className="h-1.5 bg-white/10 rounded-full overflow-hidden">
-            <div className="h-full bg-red-600 transition-all duration-300" style={{ width: `${stats.health}%` }} />
+            <div className="h-full bg-red-600 transition-all duration-300" style={{ width: `${(survivalStats.health / survivalStats.maxHealth) * 100}%` }} />
           </div>
         </div>
         <div>
-          <div className="flex justify-between text-xs text-white mb-1">
+          <div className="flex justify-between text-xs text-white mb-0.5">
             <span>{t.stamina}</span>
-            <span>{Math.round(stats.stamina)}%</span>
+            <span>{Math.round(survivalStats.stamina)}/{survivalStats.maxStamina}</span>
           </div>
           <div className="h-1.5 bg-white/10 rounded-full overflow-hidden">
-            <div className="h-full bg-yellow-500 transition-all duration-300" style={{ width: `${stats.stamina}%` }} />
+            <div className="h-full bg-yellow-500 transition-all duration-300" style={{ width: `${(survivalStats.stamina / survivalStats.maxStamina) * 100}%` }} />
           </div>
         </div>
-        <div>
-          <div className="flex justify-between text-xs text-white mb-1">
-            <span>{t.thirst}</span>
-            <span>{Math.round(stats.thirst)}%</span>
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <div className="flex justify-between text-xs text-white mb-0.5">
+              <span>{t.thirst}</span>
+              <span>{Math.round(survivalStats.thirst)}%</span>
+            </div>
+            <div className="h-1 bg-white/10 rounded-full overflow-hidden">
+              <div className="h-full bg-blue-500 transition-all duration-300" style={{ width: `${survivalStats.thirst}%` }} />
+            </div>
           </div>
-          <div className="h-1.5 bg-white/10 rounded-full overflow-hidden">
-            <div className="h-full bg-blue-500 transition-all duration-300" style={{ width: `${stats.thirst}%` }} />
+          <div>
+            <div className="flex justify-between text-xs text-white mb-0.5">
+              <span>{t.hunger}</span>
+              <span>{Math.round(survivalStats.hunger)}%</span>
+            </div>
+            <div className="h-1 bg-white/10 rounded-full overflow-hidden">
+              <div className="h-full bg-orange-500 transition-all duration-300" style={{ width: `${survivalStats.hunger}%` }} />
+            </div>
           </div>
         </div>
-        <div>
-          <div className="flex justify-between text-xs text-white mb-1">
-            <span>Hunger</span>
-            <span>{Math.round(stats.hunger)}%</span>
+        <div className="grid grid-cols-3 gap-2 pt-1">
+          <div>
+            <div className="flex justify-between text-[10px] text-white mb-0.5">
+              <span>{t.blood}</span>
+              <span>{Math.round(survivalStats.blood)}%</span>
+            </div>
+            <div className="h-1 bg-white/10 rounded-full overflow-hidden">
+              <div className="h-full bg-rose-800 transition-all duration-300" style={{ width: `${survivalStats.blood}%` }} />
+            </div>
           </div>
-          <div className="h-1.5 bg-white/10 rounded-full overflow-hidden">
-            <div className="h-full bg-orange-500 transition-all duration-300" style={{ width: `${stats.hunger}%` }} />
+          <div>
+            <div className="flex justify-between text-[10px] text-white mb-0.5">
+              <span>{t.sanity}</span>
+              <span>{Math.round(survivalStats.sanity)}%</span>
+            </div>
+            <div className="h-1 bg-white/10 rounded-full overflow-hidden">
+              <div className="h-full bg-purple-500 transition-all duration-300" style={{ width: `${survivalStats.sanity}%` }} />
+            </div>
           </div>
+          <div>
+            <div className="flex justify-between text-[10px] text-white mb-0.5">
+              <span>{t.temperature}</span>
+              <span>{survivalStats.temperature.toFixed(1)}°C</span>
+            </div>
+            <div className="h-1 bg-white/10 rounded-full overflow-hidden">
+              <div className="h-full transition-all duration-300" 
+                style={{ 
+                  width: `${((survivalStats.temperature - 30) / 15) * 100}%`,
+                  backgroundColor: survivalStats.temperature < 35 ? '#3b82f6' : survivalStats.temperature > 39 ? '#ef4444' : '#22c55e'
+                }} 
+              />
+            </div>
+          </div>
+        </div>
+        <div className={cn("flex justify-between text-xs pt-1", isOverencumbered() ? "text-red-400 font-bold" : "text-white")}>
+          <span>{t.weight}: {getInventoryWeight().toFixed(1)} / {getMaxCarryWeight()}</span>
+          {isOverencumbered() && <span className="animate-pulse">{t.overencumbered}</span>}
         </div>
       </div>
 
@@ -662,15 +1301,35 @@ function GameUI({ inventoryOpen, setInventoryOpen }: { inventoryOpen: boolean, s
   );
 }
 
-function DayNightCycle() {
-  const [sunPos, setSunPos] = useState<[number, number, number]>([100, 20, 100]);
+function DayNightCycle({ onSunPositionChange }: { onSunPositionChange?: (pos: [number, number, number]) => void }) {
+  const [sunPos, setSunPos] = useState<[number, number, number]>([100, 50, 100]);
   
   useFrame(({ clock }) => {
-    const time = clock.getElapsedTime() * 0.1; // Speed up time
-    setSunPos([Math.sin(time) * 100, Math.cos(time) * 50, Math.cos(time) * 100]);
+    const time = clock.getElapsedTime() * 0.05;
+    const newPos: [number, number, number] = [
+      Math.sin(time) * 100, 
+      Math.cos(time) * 60 + 20, 
+      Math.cos(time) * 100
+    ];
+    setSunPos(newPos);
+    onSunPositionChange?.(newPos);
   });
 
-  return <Sky sunPosition={sunPos} />;
+  const sunHeight = sunPos[1];
+  const isNight = sunHeight < 0;
+
+  return (
+    <>
+      <Sky 
+        sunPosition={sunPos}
+        turbidity={isNight ? 20 : 8}
+        rayleigh={isNight ? 0.1 : 2}
+        mieCoefficient={isNight ? 0.001 : 0.005}
+        mieDirectionalG={0.8}
+      />
+      {isNight && <Stars radius={300} depth={60} count={3000} factor={7} fade speed={1} />}
+    </>
+  );
 }
 
 function SurvivalSystem() {
@@ -826,42 +1485,74 @@ export default function GamePage() {
     }
   };
 
+  const [sunPosition, setSunPosition] = useState<[number, number, number]>([100, 50, 100]);
+
   return (
     <div className="w-full h-screen bg-black relative">
-      <Canvas shadows camera={{ position: [0, 2, 5], fov: 75 }} onCreated={({ camera, scene }) => { cameraRef.current = camera; sceneRef.current = scene; }}>
-        <DayNightCycle />
-        <Stars />
-        <ambientLight intensity={0.3} />
-        <pointLight position={[10, 10, 10]} intensity={1.5} castShadow />
+      <Canvas 
+        shadows={{ type: PCFSoftShadowMap }}
+        camera={{ position: [0, 2, 5], fov: 75, near: 0.1, far: 1000 }} 
+        onCreated={({ camera, scene, gl }) => { 
+          cameraRef.current = camera; 
+          sceneRef.current = scene;
+          gl.toneMapping = ACESFilmicToneMapping;
+          gl.toneMappingExposure = 1.2;
+        }}
+        gl={{ antialias: true, alpha: false }}
+      >
+        <AtmosphericFog />
+        <DayNightCycle onSunPositionChange={setSunPosition} />
+        <SceneLighting sunPosition={sunPosition} />
         
         <Ground onPlace={handlePlace} />
         
         <Player isAttacking={isAttacking} onAttackHit={handleAttackHit} />
         <HeldItem isAttacking={isAttacking} />
         
-        {/* Enemies */}
+        {/* Enemies and Animals */}
         <Wolf position={[10, 0, 10]} />
         <Wolf position={[-15, 0, 5]} />
+        <Bear position={[25, 0, -20]} />
+        <Bear position={[-30, 0, 15]} />
+        <Boar position={[15, 0, -10]} />
+        <Boar position={[-10, 0, -15]} />
+        <Boar position={[20, 0, 5]} />
+        <Deer position={[-5, 0, -20]} />
+        <Deer position={[30, 0, -5]} />
+        <Deer position={[-20, 0, -25]} />
 
         {/* Structures */}
         {structures.map((s, i) => (
           <PlacedStructure key={i} position={s.pos} type={s.type} id={s.id} />
         ))}
 
-        {/* Resources */}
-        <ResourceNode position={[0, 1.5, -5]} type="tree" onClick={() => addItem("Wood", "resource", 5)} />
-        <ResourceNode position={[4, 1.5, -8]} type="tree" onClick={() => addItem("Wood", "resource", 5)} />
-        <ResourceNode position={[-4, 1.5, -3]} type="tree" onClick={() => addItem("Wood", "resource", 5)} />
+        {/* Trees with realistic models */}
+        <RealisticTree position={[0, 0, -5]} onClick={() => addItem("Wood", "resource", 5)} />
+        <RealisticTree position={[4, 0, -8]} onClick={() => addItem("Wood", "resource", 5)} />
+        <RealisticTree position={[-4, 0, -3]} onClick={() => addItem("Wood", "resource", 5)} />
+        <RealisticTree position={[-8, 0, -12]} onClick={() => addItem("Wood", "resource", 5)} />
+        <RealisticTree position={[12, 0, -6]} onClick={() => addItem("Wood", "resource", 5)} />
+        <RealisticTree position={[6, 0, -15]} onClick={() => addItem("Wood", "resource", 5)} />
         
-        <ResourceNode position={[2, 0.5, -3]} type="rock" onClick={() => addItem("Stone", "resource", 2)} />
-        <ResourceNode position={[-2, 0.5, -6]} type="rock" onClick={() => addItem("Stone", "resource", 2)} />
-        <ResourceNode position={[5, 0.5, -2]} type="rock" onClick={() => addItem("Stone", "resource", 2)} />
+        {/* Rocks with realistic models */}
+        <RealisticRock position={[2, -0.3, -3]} type="rock" onClick={() => addItem("Stone", "resource", 2)} />
+        <RealisticRock position={[-2, -0.3, -6]} type="rock" onClick={() => addItem("Stone", "resource", 2)} />
+        <RealisticRock position={[5, -0.3, -2]} type="rock" onClick={() => addItem("Stone", "resource", 2)} />
+        <RealisticRock position={[-6, -0.3, -10]} type="rock" onClick={() => addItem("Stone", "resource", 2)} />
         
-        <ResourceNode position={[8, 0.5, -5]} type="iron" onClick={() => addItem("Iron Ore", "resource", 2)} />
-        <ResourceNode position={[-8, 0.5, -8]} type="iron" onClick={() => addItem("Iron Ore", "resource", 2)} />
+        {/* Iron ore deposits */}
+        <RealisticRock position={[8, -0.3, -5]} type="iron" onClick={() => addItem("Iron Ore", "resource", 2)} />
+        <RealisticRock position={[-8, -0.3, -8]} type="iron" onClick={() => addItem("Iron Ore", "resource", 2)} />
+        <RealisticRock position={[15, -0.3, -12]} type="iron" onClick={() => addItem("Iron Ore", "resource", 2)} />
+        
+        {/* Ambient particles for atmosphere */}
+        <Sparkles count={100} scale={50} size={2} speed={0.3} opacity={0.3} color="#ffffcc" />
 
         {/* Only enable pointer lock if inventory is CLOSED */}
         {!inventoryOpen && !placementMode && <PointerLockControls />}
+        
+        {/* Post-processing effects */}
+        <PostProcessingEffects />
       </Canvas>
       
       <GameUI inventoryOpen={inventoryOpen} setInventoryOpen={setInventoryOpen} />

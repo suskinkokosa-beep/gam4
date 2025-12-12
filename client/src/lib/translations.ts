@@ -55,7 +55,13 @@ export const translations = {
         level: "УРОВЕНЬ 12",
         health: "Здоровье",
         stamina: "Выносливость",
-        thirst: "Жажда"
+        thirst: "Жажда",
+        hunger: "Голод",
+        temperature: "Температура",
+        sanity: "Рассудок",
+        blood: "Кровь",
+        weight: "Вес",
+        overencumbered: "ПЕРЕГРУЗ"
       }
     },
     world: {
@@ -138,7 +144,13 @@ export const translations = {
         level: "LEVEL 12 SURVIVOR",
         health: "Health",
         stamina: "Stamina",
-        thirst: "Thirst"
+        thirst: "Thirst",
+        hunger: "Hunger",
+        temperature: "Temperature",
+        sanity: "Sanity",
+        blood: "Blood",
+        weight: "Weight",
+        overencumbered: "OVERENCUMBERED"
       }
     },
     world: {
